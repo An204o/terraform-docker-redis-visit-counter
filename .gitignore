@@ -1,0 +1,19 @@
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+crash.log
+*.tfvars
+*.auto.tfvars
+override.tf
+override.tf.json
+# Credentials / env
+.env
+*.pem
+# Python
+__pycache__/
+*.pyc
+# Evidence logs are committed intentionally under evidence/
+app/extra-ca.crt
