@@ -1,0 +1,90 @@
+name: CI/CD - Build, Deploy (Terraform + Docker), Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-cd-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Environment check
+        run: |
+          docker version --format 'docker server {{.Server.Version}}'
+          docker ps
+
+      - name: Build application image (Docker)
+        run: |
+          python3 -m py_compile app/app.py
+          docker build -t visit-app:ci app
+          docker image ls visit-app
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.9.8
+          terraform_wrapper: false
+
+      - name: Terraform init / fmt / validate
+        run: |
+          terraform version
+          terraform init -input=false
+          terraform fmt -check -diff
+          terraform validate
+
+      - name: Terraform plan
+        run: terraform plan -input=false -out=tfplan
+
+      - name: Terraform apply (deploy)
+        run: terraform apply -input=false -auto-approve tfplan
+
+      - name: Verify deployment (docker ps / network inspect)
+        run: |
+          docker ps
+          docker network inspect visit-net
+          test "$(docker ps --filter status=running --format '{{.Names}}' | sort | tr '\n' ' ')" = "app redis "
+
+      - name: Wait for app readiness
+        run: |
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:8080/health && exit 0
+            sleep 2
+          done
+          echo "app did not become healthy in time" >&2
+          docker logs app || true
+          exit 1
+
+      - name: Functional test (name-based comms + persistence)
+        run: bash ./test.sh
+
+      - name: Idempotency check (second plan must show no changes)
+        run: terraform plan -input=false -detailed-exitcode
+
+      - name: Job summary
+        if: always()
+        run: |
+          {
+            echo "### Deployment result"
+            echo '```'
+            docker ps --format 'table {{.Names}}\t{{.Image}}\t{{.Ports}}\t{{.Status}}'
+            echo '```'
+            echo "Counter: $(curl -fsS http://127.0.0.1:8080/count || echo n/a)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Terraform destroy (clean up runner)
+        if: always()
+        run: terraform destroy -input=false -auto-approve
