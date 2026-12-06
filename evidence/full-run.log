@@ -1,0 +1,188 @@
+$ terraform version; docker version --format 'Client {{.Client.Version}}  Server {{.Server.Version}}'; docker ps
+Terraform v1.9.8
+on linux_amd64
++ provider registry.terraform.io/kreuzwerker/docker v3.9.0
+Client 29.9.3  Server 29.9.3
+CONTAINER ID   IMAGE     COMMAND   CREATED   STATUS    PORTS     NAMES
+
+$ terraform init -no-color
+Initializing the backend...
+Initializing provider plugins...
+- Reusing previous version of kreuzwerker/docker from the dependency lock file
+- Installing kreuzwerker/docker v3.9.0...
+- Installed kreuzwerker/docker v3.9.0 (self-signed, key ID 0DCE698927DAF8EC)
+Partner and community providers are signed by their developers.
+If you'd like to know more about provider signing, you can read about it here:
+https://www.terraform.io/docs/cli/plugins/signing.html
+
+Terraform has been successfully initialized!
+
+You may now begin working with Terraform. Try running "terraform plan" to see
+any changes that are required for your infrastructure. All Terraform commands
+should now work.
+
+If you ever set or change modules or backend configuration for Terraform,
+rerun this command to reinitialize your working directory. If you forget, other
+commands will detect it and remind you to do so if necessary.
+
+$ terraform fmt; echo fmt-exit=$?; terraform validate -no-color
+fmt-exit=0
+Success! The configuration is valid.
+
+
+$ terraform plan -no-color -out=tfplan | tail -25
+      + options     = (known after apply)
+      + scope       = (known after apply)
+
+      + ipam_config (known after apply)
+    }
+
+  # docker_volume.redis_data will be created
+  + resource "docker_volume" "redis_data" {
+      + driver     = (known after apply)
+      + id         = (known after apply)
+      + mountpoint = (known after apply)
+      + name       = "redis-data"
+    }
+
+Plan: 6 to add, 0 to change, 0 to destroy.
+
+Changes to Outputs:
+  + app_url = "http://127.0.0.1:8080"
+
+─────────────────────────────────────────────────────────────────────────────
+
+Saved the plan to: tfplan
+
+To perform exactly these actions, run the following command to apply:
+    terraform apply "tfplan"
+
+$ terraform apply -no-color tfplan | tail -14
+docker_volume.redis_data: Creation complete after 0s [id=redis-data]
+docker_image.redis: Creation complete after 0s [id=sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fberedis:7-alpine]
+docker_image.app: Creation complete after 0s [id=sha256:b91b6a32c7255655a378c2e8626df30aa6e74117170275b42fb464aff1323a34visit-app:latest]
+docker_network.app: Creation complete after 2s [id=51190d9eb230f88f61e1bba00ca95f7edb3e1c4963d4df25aaeccb12b0ea1fb2]
+docker_container.redis: Creating...
+docker_container.redis: Creation complete after 0s [id=a4bbddfb2813091d79157058f904e489ca0161da202e76fc8efb7583294bba51]
+docker_container.app: Creating...
+docker_container.app: Creation complete after 0s [id=7d94d2f24c22f2b56867567381463289deee22b0816a6b9d0528d2af01fc33e5]
+
+Apply complete! Resources: 6 added, 0 changed, 0 destroyed.
+
+Outputs:
+
+app_url = "http://127.0.0.1:8080"
+
+$ docker ps
+CONTAINER ID   IMAGE          COMMAND                  CREATED         STATUS                   PORTS                      NAMES
+7d94d2f24c22   b91b6a32c725   "gunicorn --bind 0.0…"   6 seconds ago   Up 6 seconds             127.0.0.1:8080->5000/tcp   app
+a4bbddfb2813   7f7d30b7fdd0   "docker-entrypoint.s…"   7 seconds ago   Up 6 seconds (healthy)   6379/tcp                   redis
+
+$ docker network inspect visit-net
+[
+    {
+        "Name": "visit-net",
+        "Id": "51190d9eb230f88f61e1bba00ca95f7edb3e1c4963d4df25aaeccb12b0ea1fb2",
+        "Created": "2026-12-06T13:27:03.718469059Z",
+        "Scope": "local",
+        "Driver": "bridge",
+        "EnableIPv4": true,
+        "EnableIPv6": false,
+        "IPAM": {
+            "Driver": "default",
+            "Options": null,
+            "Config": [
+                {
+                    "Subnet": "172.18.0.0/16",
+                    "Gateway": "172.18.0.1"
+                }
+            ]
+        },
+        "Internal": false,
+        "Attachable": false,
+        "Ingress": false,
+        "ConfigFrom": {
+            "Network": ""
+        },
+        "ConfigOnly": false,
+        "Options": {},
+        "Labels": {},
+        "Containers": {
+            "7d94d2f24c22f2b56867567381463289deee22b0816a6b9d0528d2af01fc33e5": {
+                "Name": "app",
+                "EndpointID": "80a7692cb147e22d3ad56ec72da2f63544661d90ccc6ab8843b97ae759336fe8",
+                "MacAddress": "c2:cc:f4:fd:46:23",
+                "IPv4Address": "172.18.0.3/16",
+                "IPv6Address": ""
+            },
+            "a4bbddfb2813091d79157058f904e489ca0161da202e76fc8efb7583294bba51": {
+                "Name": "redis",
+                "EndpointID": "69b40f6a45d8dec057b7ed62d7736a5c20e0a30f150fa3067768015b254357fb",
+                "MacAddress": "9a:23:23:df:a6:e7",
+                "IPv4Address": "172.18.0.2/16",
+                "IPv6Address": ""
+            }
+        },
+        "Status": {
+            "IPAM": {
+                "Subnets": {
+                    "172.18.0.0/16": {
+                        "IPsInUse": 5,
+                        "DynamicIPsAvailable": 65531
+                    }
+                }
+            }
+        }
+    }
+]
+
+$ curl -s localhost:8080/health; curl -s localhost:8080/; docker exec app python -c "import redis;print('app->redis by hostname PING:',redis.Redis(host='redis').ping())"; docker volume inspect redis-data --format 'volume {{.Name}} -> {{.Mountpoint}}'; docker exec redis redis-cli config get appendonly
+{"status":"ok"}
+{"visits":1}
+app->redis by hostname PING: True
+volume redis-data -> /var/lib/docker/volumes/redis-data/_data
+appendonly
+yes
+
+$ ./test.sh
+== health ==
+{"status":"ok"}
+
+== name-based comms: app -> redis ==
+PING via hostname redis: True
+counter before: 6
+== removing redis container (volume stays) ==
+Outputs:
+
+app_url = "http://127.0.0.1:8080"
+counter after recreate: 6
+PASS: counter preserved
+
+$ terraform plan -no-color
+docker_volume.redis_data: Refreshing state... [id=redis-data]
+docker_network.app: Refreshing state... [id=51190d9eb230f88f61e1bba00ca95f7edb3e1c4963d4df25aaeccb12b0ea1fb2]
+docker_image.redis: Refreshing state... [id=sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fberedis:7-alpine]
+docker_image.app: Refreshing state... [id=sha256:b91b6a32c7255655a378c2e8626df30aa6e74117170275b42fb464aff1323a34visit-app:latest]
+docker_container.redis: Refreshing state... [id=f314c7a0da101aa00761428e56723982501b7f234526d2da0f73538a75c17b4e]
+docker_container.app: Refreshing state... [id=7d94d2f24c22f2b56867567381463289deee22b0816a6b9d0528d2af01fc33e5]
+
+No changes. Your infrastructure matches the configuration.
+
+Terraform has compared your real infrastructure against your configuration
+and found no differences, so no changes are needed.
+
+$ terraform destroy -auto-approve -no-color | tail -12; docker ps -a
+docker_container.redis: Destroying... [id=f314c7a0da101aa00761428e56723982501b7f234526d2da0f73538a75c17b4e]
+docker_image.app: Destroying... [id=sha256:b91b6a32c7255655a378c2e8626df30aa6e74117170275b42fb464aff1323a34visit-app:latest]
+docker_image.app: Destruction complete after 0s
+docker_container.redis: Destruction complete after 0s
+docker_volume.redis_data: Destroying... [id=redis-data]
+docker_image.redis: Destroying... [id=sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fberedis:7-alpine]
+docker_network.app: Destroying... [id=51190d9eb230f88f61e1bba00ca95f7edb3e1c4963d4df25aaeccb12b0ea1fb2]
+docker_image.redis: Destruction complete after 0s
+docker_volume.redis_data: Destruction complete after 2s
+docker_network.app: Destruction complete after 2s
+
+Destroy complete! Resources: 6 destroyed.
+CONTAINER ID   IMAGE     COMMAND   CREATED   STATUS    PORTS     NAMES
+
